@@ -10,6 +10,7 @@ import 'package:flutter/services.dart' show PlatformException;
 import 'package:native_imaging/native_imaging.dart';
 import 'package:path/path.dart' as p;
 
+import 'app_data.dart';
 import 'favourites.dart';
 import 'gallery.dart';
 import 'library_index.dart';
@@ -537,11 +538,11 @@ sealed class Location {
 }
 
 /// The user's Pictures folder, where the app starts.
-final String picturesFolder = _findFolder('My Pictures', 'Pictures', onAndroid: 'Pictures');
+final String picturesFolder = devFolder('GLIDE_PICTURES_DIR') ?? _findFolder('My Pictures', 'Pictures', onAndroid: 'Pictures');
 
 /// The user's Downloads folder: an album of its own, and on a PC looked
 /// through for the Albums tab.
-final String downloadsFolder = _findFolder('{374DE290-123F-4565-9164-39C4925E467B}', 'Downloads', onAndroid: 'Download');
+final String downloadsFolder = devFolder('GLIDE_DOWNLOADS_DIR') ?? _findFolder('{374DE290-123F-4565-9164-39C4925E467B}', 'Downloads', onAndroid: 'Download');
 
 /// One of the user's folders: on Windows, where Windows says its folder
 /// [value] is, else [name] in their profile; on Android, [onAndroid] in the

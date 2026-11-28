@@ -1,7 +1,17 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show kReleaseMode;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
+
+/// A folder set aside for screenshots and trying things out on a PC, so the
+/// person's own pictures and settings are never touched: in a build that
+/// isn't a release, GLIDE_DATA_DIR is the app's own folder (its index and
+/// favourites), and GLIDE_PICTURES_DIR and GLIDE_DOWNLOADS_DIR stand in for
+/// Pictures and Downloads. With GLIDE_PICTURES_DIR set, no drives are looked
+/// through either, as they'd bring in everything on the PC. Null if [name]
+/// isn't set, and always in a release.
+String? devFolder(String name) => kReleaseMode ? null : Platform.environment[name];
 
 /// The folder the app keeps its own files in (what it knows about each
 /// picture), found once.
@@ -35,6 +45,7 @@ Future<Directory>? _found;
 const _oldName = 'better_image_manager';
 
 Future<Directory> _find() async {
+  if (devFolder('GLIDE_DATA_DIR') case final path?) return Directory(path).create(recursive: true);
   final dir = await getApplicationSupportDirectory();
   if (Platform.isWindows && p.basename(dir.path) != _oldName) {
     try {

@@ -33,7 +33,8 @@ class PhotoLibrary extends Location {
 
   /// Every drive on this PC, internal and external, as libraries.
   static Future<List<PhotoLibrary>> allDrives() async => [
-    if (Platform.isWindows)
+    // None while a stand-in Pictures is looked at (see [devFolder]).
+    if (Platform.isWindows && devFolder('GLIDE_PICTURES_DIR') == null)
       for (final drive in await listDrives()) PhotoLibrary.drive(drive),
   ];
 
