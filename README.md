@@ -49,7 +49,8 @@ are only on the PC.
   an OPPO Find X9 Pro), or only photos, screenshots, or one file type.
 - **Memories:** what you took on this day in years past.
 - **Favourites:** mark pictures with a heart (or press F on Windows) and find
-  them all together on the Favourites tab, wherever they are.
+  them all together on the Favourites tab, wherever they are. A favourite
+  stays one when you rename or move it.
 - **Albums:** the camera's photos, screenshots, downloads, and what came from
   WhatsApp, Telegram, Instagram, Messenger and other apps, each a chip away.
   Still no folders to click through.
@@ -67,6 +68,8 @@ are only on the PC.
   shortcuts. Ctrl+C copies them to paste anywhere: into a folder, an email or a
   chat, or (one picture) into Paint or a document. On Android, pictures can be
   shared or moved to the phone's trash.
+- **Show in folder:** click the folder under a picture to see it in File
+  Explorer, or on Android, tap it to open the folder in your file manager.
 - **Open with Glide** *(Windows)*: offered for pictures in File Explorer. With
   Glide already open, the picture shows in that window rather than a second one.
 - **Update notices:** says when a new version is out, with a link to download
