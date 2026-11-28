@@ -6,6 +6,7 @@
 #include <string>
 
 #include "flutter/generated_plugin_registrant.h"
+#include "window_placement.h"
 #include "utils.h"
 
 FlutterWindow::FlutterWindow(const flutter::DartProject& project)
@@ -18,6 +19,8 @@ bool FlutterWindow::OnCreate() {
     return false;
   }
 
+  // Before the Flutter view is sized to it.
+  show_maximized_ = RestoreWindowPlacement(GetHandle());
   RECT frame = GetClientArea();
 
   // The size here must match the window dimensions to avoid unnecessary surface
@@ -55,7 +58,11 @@ bool FlutterWindow::OnCreate() {
       });
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
-    this->Show();
+    if (show_maximized_) {
+      ShowWindow(GetHandle(), SW_SHOWMAXIMIZED);
+    } else {
+      this->Show();
+    }
   });
 
   // Flutter can complete the first frame before the "show window" callback is
@@ -94,6 +101,10 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   switch (message) {
     case WM_FONTCHANGE:
       flutter_controller_->engine()->ReloadSystemFonts();
+      break;
+    case WM_CLOSE:
+      // Saved now: by WM_DESTROY the window's placement is gone.
+      SaveWindowPlacement(hwnd);
       break;
     case WM_COPYDATA: {
       // From a second copy of Glide (main.cpp): this window comes to the

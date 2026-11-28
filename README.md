@@ -81,7 +81,8 @@ are only on the PC.
   services.) See the [privacy policy](https://bersamamus.com/glide/privacy).
 
 Glide never reads OneDrive files that are only online, so it doesn't download
-them.
+them. On Windows it opens maximized the first time, then at the size and place
+you left it.
 
 ## Building
 

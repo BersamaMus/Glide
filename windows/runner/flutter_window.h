@@ -54,6 +54,10 @@ class FlutterWindow : public Win32Window {
 
   // Hands |path| to the app now, or once it's listening.
   void Open(std::string path);
+
+  // Whether the window was maximized when last closed, or this is the first
+  // launch, so it opens that way.
+  bool show_maximized_ = false;
 };
 
 #endif  // RUNNER_FLUTTER_WINDOW_H_
