@@ -14,6 +14,7 @@ import '../theme.dart';
 import '../widgets/picture_actions.dart';
 import '../widgets/picture_grid.dart';
 import '../widgets/preview_pane.dart';
+import '../widgets/shown_builder.dart';
 import 'settings_screen.dart';
 
 /// From this window width up, the tabs run down the side and the preview
@@ -494,7 +495,7 @@ class _AppShellState extends State<AppShell> {
   /// pictures (after a long press), the bar says how many, and shares or
   /// deletes them; Back stops picking. While searching, the bar's the search
   /// box; Back closes it.
-  Widget _narrowLayout(BuildContext context) => ListenableBuilder(
+  Widget _narrowLayout(BuildContext context) => ShownListenableBuilder(
     listenable: _browser,
     builder: (context, _) => PopScope(
       canPop: !_browser.picking && !_searchShown,

@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart' show ScrollCacheExtent;
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:native_imaging/native_imaging.dart';
 import 'package:path/path.dart' as p;
@@ -13,6 +13,7 @@ import '../services/places.dart';
 import '../theme.dart';
 import 'date_scroller.dart';
 import 'picture_actions.dart';
+import 'shown_builder.dart';
 
 /// The middle pane: a location's pictures, newest first under a heading for
 /// each month, as in Photos, below a bar with its name, how far along its
@@ -220,9 +221,12 @@ class _PictureGridState extends State<PictureGrid> {
   List<double> _topsCache = const [];
   (List<_Section>, int, double, _Metrics)? _topsFor;
 
-  /// Where each of [_sections] starts, down from the end of the header: its
-  /// heading, then its rows of tiles, with room between them but not after
-  /// the last.
+  /// How tall [section] is: its heading, then its rows of tiles, with room
+  /// between them but not after the last, as the grid lays them out.
+  double _sectionExtent(_Section section) =>
+      _sectionHeaderHeight + ((section.count + _columns - 1) ~/ _columns) * _rowExtent - _metrics.spacing;
+
+  /// Where each of [_sections] starts, down from the end of the header.
   List<double> get _sectionTops {
     final sections = _sections;
     if (_topsFor case (final of, final columns, final row, final metrics)
@@ -233,7 +237,7 @@ class _PictureGridState extends State<PictureGrid> {
     var top = 0.0;
     for (final section in sections) {
       tops.add(top);
-      top += _sectionHeaderHeight + ((section.count + _columns - 1) ~/ _columns) * _rowExtent - _metrics.spacing;
+      top += _sectionExtent(section);
     }
     _topsFor = (sections, _columns, _rowExtent, _metrics);
     return _topsCache = tops;
@@ -303,7 +307,7 @@ class _PictureGridState extends State<PictureGrid> {
           final width = constraints.maxWidth - 2 * m.sidePadding;
           _columns = (width / (m.tileExtent + m.spacing)).ceil().clamp(1, 1000);
           _rowExtent = (width - m.spacing * (_columns - 1)) / _columns + m.captionHeight + m.spacing;
-          return ListenableBuilder(
+          return ShownListenableBuilder(
             listenable: _shown,
             builder: (context, _) => DateScroller(
               controller: _scroll,
@@ -403,8 +407,6 @@ class _PictureGridState extends State<PictureGrid> {
         ),
       ];
     }
-    final focusedId = browser.focused?.id;
-    final favourites = Favourites.instance;
     final m = _metrics;
     // Decoded at about the tiles' size, so thousands of photos stay light.
     final thumbnailSize = (m.tileExtent * MediaQuery.devicePixelRatioOf(context)).round();
@@ -412,6 +414,36 @@ class _PictureGridState extends State<PictureGrid> {
       _toldThumbnailSize = thumbnailSize;
       WidgetsBinding.instance.addPostFrameCallback((_) => PictureGrid.thumbnailSize.value = thumbnailSize);
     }
+    final sections = _sections;
+    final headingStyle = Theme.of(context).textTheme.titleMedium;
+    if (_slivers case (final of, final metrics, final size, final columns, final row, final style, final slivers)
+        when identical(of, sections) &&
+            identical(metrics, m) &&
+            size == thumbnailSize &&
+            columns == _columns &&
+            row == _rowExtent &&
+            identical(style, headingStyle)) {
+      return slivers;
+    }
+    final slivers = _sectionSlivers(sections, m, thumbnailSize, headingStyle);
+    _slivers = (sections, m, thumbnailSize, _columns, _rowExtent, headingStyle, slivers);
+    return slivers;
+  }
+
+  /// The months' slivers, as last made, with what they were made from.
+  ///
+  /// Made again only when the pictures or the layout change, not on every
+  /// click: Memories has a heading for each day of each year, thousands of
+  /// them, and making them all again each time a picture was swiped to in
+  /// the viewer (the grid's still there under it) took a phone a tenth of a
+  /// second, a stutter on every swipe. Handed the same slivers, Flutter
+  /// leaves them be. What a click does change (which tile is selected or
+  /// focused, which are favourites) each tile on screen follows itself, and
+  /// only while the grid's page is on top (see [ShownListenableBuilder]).
+  (List<_Section>, _Metrics, int, int, double, TextStyle?, List<Widget>)? _slivers;
+
+  List<Widget> _sectionSlivers(List<_Section> sections, _Metrics m, int thumbnailSize, TextStyle? headingStyle) {
+    final favourites = Favourites.instance;
     return [
       // A month: its heading stays at the top, under the header, while its
       // pictures scroll, until the next month's pushes it off. Keyed by
@@ -419,54 +451,61 @@ class _PictureGridState extends State<PictureGrid> {
       // stay with their pictures (and their thumbnails keep loading) rather
       // than being handed others'. By the group, not its heading: two lots
       // of look-alikes can have the same heading ("2 alike · 3.1 MB").
-      for (final section in _sections)
-        SliverMainAxisGroup(
+      for (final section in sections)
+        _OnlyNear(
           key: ValueKey(('section', section.group)),
-          slivers: [
-            PinnedHeaderSliver(
-              child: Container(
-                height: _sectionHeaderHeight,
-                color: AppColors.background,
-                padding: EdgeInsets.fromLTRB(m.textIndent, 16, m.sidePadding, 0),
-                child: Text(section.label, style: Theme.of(context).textTheme.titleMedium),
-              ),
-            ),
-            SliverPadding(
-              padding: EdgeInsets.symmetric(horizontal: m.sidePadding),
-              // Built as they scroll into view: a drive can hold tens of thousands.
-              sliver: SliverGrid.builder(
-                gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
-                  maxCrossAxisExtent: m.tileExtent,
-                  mainAxisSpacing: m.spacing,
-                  crossAxisSpacing: m.spacing,
-                  // A square picture, with its name under it on a PC.
-                  mainAxisExtent: _rowExtent - m.spacing,
+          extent: _sectionExtent(section),
+          sliver: SliverMainAxisGroup(
+            slivers: [
+              PinnedHeaderSliver(
+                child: Container(
+                  height: _sectionHeaderHeight,
+                  color: AppColors.background,
+                  padding: EdgeInsets.fromLTRB(m.textIndent, 16, m.sidePadding, 0),
+                  child: Text(section.label, style: headingStyle),
                 ),
-                itemCount: section.count,
-                // Likewise each tile, keyed by its picture.
-                findChildIndexCallback: (key) => switch (key) {
-                  ValueKey<String>(:final value) => section.indexOf(value),
-                  _ => null,
-                },
-                itemBuilder: (_, i) {
-                  final picture = section.pictures[section.start + i];
-                  return _PictureTile(
-                    key: ValueKey(picture.id),
-                    picture: picture,
-                    metrics: m,
-                    thumbnailSize: thumbnailSize,
-                    // On a phone, shown as picked only while picking: the last one
-                    // opened is selected too, for the viewer.
-                    selected: browser.isSelected(picture) && (!m.compact || browser.picking),
-                    focused: !m.compact && picture.id == focusedId,
-                    favourite: picture is LocalPicture && favourites.contains(picture.id),
-                    onTap: () => _tap(picture),
-                    onLongPress: () => _longPress(picture),
-                  );
-                },
               ),
-            ),
-          ],
+              SliverPadding(
+                padding: EdgeInsets.symmetric(horizontal: m.sidePadding),
+                // Built as they scroll into view: a drive can hold tens of thousands.
+                sliver: SliverGrid.builder(
+                  gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
+                    maxCrossAxisExtent: m.tileExtent,
+                    mainAxisSpacing: m.spacing,
+                    crossAxisSpacing: m.spacing,
+                    // A square picture, with its name under it on a PC.
+                    mainAxisExtent: _rowExtent - m.spacing,
+                  ),
+                  itemCount: section.count,
+                  // Likewise each tile, keyed by its picture.
+                  findChildIndexCallback: (key) => switch (key) {
+                    ValueKey<String>(:final value) => section.indexOf(value),
+                    _ => null,
+                  },
+                  itemBuilder: (_, i) {
+                    final picture = section.pictures[section.start + i];
+                    // Following the selection and favourites itself: see [_slivers].
+                    return ShownListenableBuilder(
+                      key: ValueKey(picture.id),
+                      listenable: _shown,
+                      builder: (_, _) => _PictureTile(
+                        picture: picture,
+                        metrics: m,
+                        thumbnailSize: thumbnailSize,
+                        // On a phone, shown as picked only while picking: the last one
+                        // opened is selected too, for the viewer.
+                        selected: browser.isSelected(picture) && (!m.compact || browser.picking),
+                        focused: !m.compact && picture.id == browser.focused?.id,
+                        favourite: picture is LocalPicture && favourites.contains(picture.id),
+                        onTap: () => _tap(picture),
+                        onLongPress: () => _longPress(picture),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
         ),
     ];
   }
@@ -474,6 +513,114 @@ class _PictureGridState extends State<PictureGrid> {
 
 /// The height of a month's heading.
 const _sectionHeaderHeight = 48.0;
+
+/// A month of the grid ([sliver]), laid out only while it's on screen or
+/// about to be; elsewhere it's just its [extent], with nothing in it made.
+///
+/// Flutter's grid always makes its first tile, wherever it is, so each
+/// month far down the grid kept a tile (and its thumbnail) at the ready, and
+/// was laid out again whenever the grid was. With a few hundred months that
+/// went unnoticed, but Memories has a heading for each day of each year:
+/// thousands of tiles nobody could see, and a tenth of a second or more each
+/// time the grid was laid out (on a swipe in the viewer, or back from it).
+/// Their thumbnails were asked for too, after those on screen, and as the
+/// newest asked for go first (see [Gallery.thumbnail]), opening Memories on
+/// a phone left the screen's tiles empty for seconds, or dropped and tried
+/// again later.
+class _OnlyNear extends SingleChildRenderObjectWidget {
+  const _OnlyNear({super.key, required this.extent, required Widget sliver}) : super(child: sliver);
+
+  /// How tall [sliver] is laid out: see [_PictureGridState._sectionExtent].
+  final double extent;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) => _RenderOnlyNear(extent);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderOnlyNear renderObject) => renderObject.extent = extent;
+}
+
+class _RenderOnlyNear extends RenderSliver with RenderObjectWithChildMixin<RenderSliver> {
+  _RenderOnlyNear(this._extent);
+
+  double _extent;
+  set extent(double value) {
+    if (value == _extent) return;
+    _extent = value;
+    markNeedsLayout();
+  }
+
+  /// Whether the month was laid out this time round, so it can be drawn and
+  /// tapped: only then.
+  var _near = false;
+
+  @override
+  void setupParentData(RenderObject child) {
+    if (child.parentData is! SliverPhysicalParentData) child.parentData = SliverPhysicalParentData();
+  }
+
+  @override
+  void performLayout() {
+    final child = this.child;
+    // What's on screen and kept ready either side of it, from the month's
+    // own top: past its end, or not reaching its start, it's not near.
+    final from = constraints.scrollOffset + constraints.cacheOrigin;
+    final wasNear = _near;
+    _near = child != null && from < _extent && from + constraints.remainingCacheExtent > 0;
+    if (child == null || !_near) {
+      // Just gone out of reach: laid out once more, as if scrolled past, so
+      // the grid lets go of all the tiles it had made (it does only as it's
+      // laid out, and below the screen it would keep its first). Scrolled
+      // all the way through, every month would otherwise keep its tiles.
+      if (wasNear) {
+        child?.layout(
+          constraints.copyWith(
+            // Well past its end: just at it, the grid would keep its last row.
+            scrollOffset: _extent + constraints.viewportMainAxisExtent,
+            overlap: 0,
+            cacheOrigin: 0,
+            remainingPaintExtent: 0,
+            remainingCacheExtent: 0,
+          ),
+          parentUsesSize: true,
+        );
+      }
+      geometry = SliverGeometry(scrollExtent: _extent, maxPaintExtent: _extent);
+      return;
+    }
+    child.layout(constraints, parentUsesSize: true);
+    geometry = child.geometry;
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    if (_near && child!.geometry!.visible) context.paintChild(child!, offset);
+  }
+
+  @override
+  bool hitTestChildren(
+    SliverHitTestResult result, {
+    required double mainAxisPosition,
+    required double crossAxisPosition,
+  }) =>
+      _near &&
+      child!.geometry!.visible &&
+      child!.hitTest(result, mainAxisPosition: mainAxisPosition, crossAxisPosition: crossAxisPosition);
+
+  @override
+  double childMainAxisPosition(RenderSliver child) => 0;
+
+  @override
+  double childScrollOffset(RenderObject child) => 0;
+
+  @override
+  void applyPaintTransform(RenderObject child, Matrix4 transform) {}
+
+  @override
+  void visitChildrenForSemantics(RenderObjectVisitor visitor) {
+    if (_near && child != null) visitor(child!);
+  }
+}
 
 /// How the grid's laid out: on a PC, tiles with room between and their
 /// names under them; on a phone, as its own gallery, square thumbnails edge
@@ -1113,7 +1260,6 @@ class _Tile extends StatelessWidget {
 
 class _PictureTile extends StatelessWidget {
   const _PictureTile({
-    super.key,
     required this.picture,
     required this.metrics,
     required this.thumbnailSize,

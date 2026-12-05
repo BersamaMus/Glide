@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:native_imaging/native_imaging.dart';
@@ -222,8 +223,9 @@ class _PreviewPictureState extends State<_PreviewPicture> {
 
 /// On a phone, a picture opened from the grid: full screen, swiped left and
 /// right for the pictures either side, pinched or double-tapped to zoom, as
-/// in its gallery. A tap hides what's over it (and Android's status bar);
-/// what can be done with it is along the bottom, its details a tap on Info.
+/// in its gallery, and pulled down to close. A tap hides what's over it (and
+/// Android's status bar); what can be done with it is along the bottom, its
+/// details a tap on Info.
 class PictureViewer extends StatefulWidget {
   const PictureViewer({super.key, required this.browser});
 
@@ -244,11 +246,23 @@ class _PictureViewerState extends State<PictureViewer> {
     SystemChrome.setEnabledSystemUIMode(_bars ? SystemUiMode.edgeToEdge : SystemUiMode.immersiveSticky);
   }
 
+  /// How far the picture is pulled down to close it (see [_Swiper]).
+  final _pulled = ValueNotifier(0.0);
+
   @override
   void dispose() {
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    _pulled.dispose();
     super.dispose();
   }
+
+  /// [bar], fading as the picture is pulled down, gone by the time letting
+  /// go would close it, so only the picture is seen going.
+  Widget _fadesAsPulled(Widget bar) => ValueListenableBuilder(
+    valueListenable: _pulled,
+    builder: (_, pulled, bar) => Opacity(opacity: (1 - pulled / _Swiper.closesAt).clamp(0.0, 1.0), child: bar),
+    child: bar,
+  );
 
   void _showDetails() {
     showModalBottomSheet<void>(
@@ -298,23 +312,21 @@ class _PictureViewerState extends State<PictureViewer> {
           if (picture == null) return const SizedBox.shrink();
           final date = picture.date;
           final favourite = browser.selectionIsFavourite;
-          // Upright, there's room for what it is under the picture; on its
-          // side (a phone turned), the picture has it.
+          // Upright, there's room for what it is over the foot of the picture;
+          // on its side (a phone turned), only the buttons, to hide less of it.
           final roomy = MediaQuery.sizeOf(context).height >= 560;
-          // The picture, with Back and its date over its top; under it, what
-          // it is and what can be done with it. A tap hides them all, and
-          // the picture grows to fill the screen.
-          return Column(
+          // The picture fills the screen, with Back and its date over its
+          // top and, over its bottom, what it is and what can be done with
+          // it. A tap fades them all; the picture itself stays where it is,
+          // so it doesn't jump up or down as they come and go.
+          return Stack(
+            fit: StackFit.expand,
             children: [
-              Expanded(
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
                     GestureDetector(
                       onTap: _toggleBars,
-                      child: _Swiper(browser: browser),
+                      child: _Swiper(browser: browser, pulled: _pulled),
                     ),
-                    Align(
+                    _fadesAsPulled(Align(
                       alignment: Alignment.topCenter,
                       child: IgnorePointer(
                         ignoring: !_bars,
@@ -353,16 +365,25 @@ class _PictureViewerState extends State<PictureViewer> {
                           ),
                         ),
                       ),
-                    ),
-                  ],
-                ),
-              ),
-              AnimatedSize(
-                duration: const Duration(milliseconds: 150),
-                alignment: Alignment.topCenter,
-                child: !_bars
-                    ? const SizedBox(width: double.infinity)
-                    : SafeArea(
+                    )),
+              _fadesAsPulled(Align(
+                alignment: Alignment.bottomCenter,
+                child: IgnorePointer(
+                  ignoring: !_bars,
+                  child: AnimatedOpacity(
+                    opacity: _bars ? 1 : 0,
+                    duration: const Duration(milliseconds: 150),
+                    child: DecoratedBox(
+                      // Shaded darker than the top, as there's more to read.
+                      decoration: const BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [Color(0x00000000), Color(0xCC000000), Color(0xE6000000)],
+                          stops: [0, 0.35, 1],
+                        ),
+                      ),
+                      child: SafeArea(
                         top: false,
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
@@ -420,7 +441,10 @@ class _PictureViewerState extends State<PictureViewer> {
                           ],
                         ),
                       ),
-              ),
+                    ),
+                  ),
+                ),
+              )),
             ],
           );
         },
@@ -468,15 +492,21 @@ class _ViewerButton extends StatelessWidget {
 /// The pictures shown, one at a time, swiped between; the one showing is the
 /// browser's focused one.
 class _Swiper extends StatefulWidget {
-  const _Swiper({required this.browser});
+  const _Swiper({required this.browser, required this.pulled});
 
   final Browser browser;
+
+  /// How far the picture is pulled down, told to the viewer so its bars fade.
+  final ValueNotifier<double> pulled;
+
+  /// Pulled this far down and let go, the picture closes.
+  static const closesAt = 100.0;
 
   @override
   State<_Swiper> createState() => _SwiperState();
 }
 
-class _SwiperState extends State<_Swiper> {
+class _SwiperState extends State<_Swiper> with SingleTickerProviderStateMixin {
   Browser get browser => widget.browser;
 
   late final _pages = PageController(initialPage: _focusedIndex);
@@ -484,12 +514,110 @@ class _SwiperState extends State<_Swiper> {
   /// Zoomed into a picture: dragging moves about it, rather than to the next.
   var _zoomed = false;
 
-  int get _focusedIndex => math.max(0, browser.pictures.indexWhere((picture) => picture.id == browser.focused?.id));
+  /// How far the picture has been pulled down, to close it as in a gallery:
+  /// let go far enough down (or flicked), and it's back to the grid.
+  var _pulled = 0.0;
+
+  void _pullTo(double pulled) {
+    setState(() => _pulled = pulled);
+    widget.pulled.value = pulled;
+  }
+
+  /// Let go too soon: the picture slides back up from where it was.
+  late final AnimationController _back = AnimationController(vsync: this, duration: const Duration(milliseconds: 200))
+    ..addListener(() => _pullTo(_backFrom * (1 - Curves.easeOut.transform(_back.value))));
+  var _backFrom = 0.0;
+
+  int get _focusedIndex => browser.focusedIndex ?? 0;
 
   @override
   void dispose() {
+    _back.dispose();
     _pages.dispose();
     super.dispose();
+  }
+
+  // A pull is followed from the fingers themselves rather than claimed as a
+  // drag: claimed, the gesture was the pull's alone, so a second finger
+  // landing to pinch couldn't zoom (and moved the picture further down).
+  // Watched this way, the zoom still gets every finger, and a second finger
+  // just ends the pull.
+
+  /// The fingers on the picture now.
+  final _fingers = <int>{};
+
+  /// The finger that may pull the picture down: the first, while it's the
+  /// only one and the picture isn't zoomed. Null once it can't.
+  int? _puller;
+
+  /// Where [_puller] touched down, to tell a pull (down) from a swipe (across).
+  var _pullerFrom = Offset.zero;
+
+  /// [_puller] has moved far enough, and down more than across: it's pulling.
+  var _pulling = false;
+
+  /// How fast [_puller] is moving, so a flick down closes it too.
+  VelocityTracker? _speed;
+
+  void _fingerDown(PointerDownEvent event) {
+    _fingers.add(event.pointer);
+    if (_fingers.length == 1 && !_zoomed) {
+      _puller = event.pointer;
+      _pullerFrom = event.position;
+      _pulling = false;
+      _speed = VelocityTracker.withKind(event.kind)..addPosition(event.timeStamp, event.position);
+    } else {
+      // A second finger: a pinch, not a pull.
+      _stopPulling();
+    }
+  }
+
+  void _fingerMoved(PointerMoveEvent event) {
+    if (event.pointer != _puller) return;
+    _speed!.addPosition(event.timeStamp, event.position);
+    if (!_pulling) {
+      final moved = event.position - _pullerFrom;
+      if (moved.distance < kTouchSlop) return;
+      // Across more than down, it's a swipe to the next picture: left be.
+      if (moved.dy <= moved.dx.abs()) {
+        _puller = null;
+        return;
+      }
+      _pulling = true;
+      _back.stop();
+      _pullTo(math.max(0, _pulled + moved.dy));
+      return;
+    }
+    _pullTo(math.max(0, _pulled + event.delta.dy));
+  }
+
+  void _fingerUp(PointerEvent event) {
+    _fingers.remove(event.pointer);
+    if (event.pointer != _puller) return;
+    _puller = null;
+    if (!_pulling) return;
+    _pulling = false;
+    final flicked = _speed!.getVelocity().pixelsPerSecond.dy > 700;
+    if (event is PointerUpEvent && (_pulled > _Swiper.closesAt || flicked)) {
+      Navigator.maybePop(context);
+    } else {
+      _springBack();
+    }
+  }
+
+  /// Ends a pull partway (a second finger, or zoomed): back up it goes.
+  void _stopPulling() {
+    _puller = null;
+    if (!_pulling) return;
+    _pulling = false;
+    _springBack();
+  }
+
+  /// Let go too soon: the picture slides back up from where it was.
+  void _springBack() {
+    if (_pulled == 0) return;
+    _backFrom = _pulled;
+    _back.forward(from: 0);
   }
 
   @override
@@ -528,19 +656,36 @@ class _SwiperState extends State<_Swiper> {
         if (mounted && _pages.hasClients) _pages.jumpToPage(_focusedIndex);
       });
     }
-    return ColoredBox(
-      color: Colors.black,
-      child: PageView.builder(
-        controller: _pages,
-        physics: _zoomed ? const NeverScrollableScrollPhysics() : null,
-        itemCount: pictures.length,
-        onPageChanged: _turnedTo,
-        itemBuilder: (context, i) => _ZoomablePicture(
-          key: ValueKey(pictures[i].id),
-          picture: pictures[i],
-          onZoomed: (zoomed) {
-            if (zoomed != _zoomed) setState(() => _zoomed = zoomed);
-          },
+    // Pulled down, it follows the finger and shrinks a little, to show it
+    // will close. Zoomed in, a drag down moves about the picture instead.
+    final shrink = 1 - 0.25 * (_pulled / MediaQuery.sizeOf(context).height).clamp(0.0, 1.0);
+    return Listener(
+      onPointerDown: _fingerDown,
+      onPointerMove: _fingerMoved,
+      onPointerUp: _fingerUp,
+      onPointerCancel: _fingerUp,
+      child: ColoredBox(
+        color: Colors.black,
+        child: Transform.translate(
+          offset: Offset(0, _pulled),
+          child: Transform.scale(
+            scale: shrink,
+            child: PageView.builder(
+              controller: _pages,
+              // Not turned to the next while it's pulled down, either.
+              physics: _zoomed || _pulling ? const NeverScrollableScrollPhysics() : null,
+              itemCount: pictures.length,
+              onPageChanged: _turnedTo,
+              itemBuilder: (context, i) => _ZoomablePicture(
+                key: ValueKey(pictures[i].id),
+                picture: pictures[i],
+                onZoomed: (zoomed) {
+                  if (zoomed) _stopPulling();
+                  if (zoomed != _zoomed) setState(() => _zoomed = zoomed);
+                },
+              ),
+            ),
+          ),
         ),
       ),
     );

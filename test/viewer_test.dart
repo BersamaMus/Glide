@@ -10,7 +10,7 @@ import 'package:glide/widgets/preview_pane.dart';
 import 'package:native_imaging/native_imaging.dart';
 import 'package:path/path.dart' as p;
 
-/// A picture opened on a phone: what it is, under it, above its buttons.
+/// A picture opened on a phone: what it is and its buttons, over its foot.
 void main() {
   late Directory folder;
   late Browser browser;
@@ -77,12 +77,17 @@ void main() {
     expect(find.text('Info'), findsOneWidget);
 
     // The picture, tapped (after the wait for a second tap, to zoom): all
-    // that's under it goes.
+    // that's over it fades and can't be tapped, and the picture stays put
+    // (it always has the whole screen, so it doesn't jump).
+    final swiper = find.byWidgetPredicate((w) => w.runtimeType.toString() == '_Swiper');
+    final before = tester.getRect(swiper);
     await tester.tapAt(const Offset(180, 300));
     await tester.pump(const Duration(milliseconds: 400));
     await tester.pump(const Duration(milliseconds: 300));
-    expect(find.text('beach.png'), findsNothing);
-    expect(find.text('Info'), findsNothing);
+    expect(find.text('beach.png').hitTestable(), findsNothing);
+    expect(find.text('Info').hitTestable(), findsNothing);
+    expect(tester.getRect(swiper), before);
+    expect(before, const Rect.fromLTWH(0, 0, 360, 800));
 
     await done(tester);
   });
@@ -104,6 +109,83 @@ void main() {
     expect(find.text('beach.png'), findsNothing);
     expect(find.textContaining('› Town'), findsOneWidget);
     expect(find.textContaining('› Holiday'), findsNothing);
+
+    await done(tester);
+  });
+
+  testWidgets('pulled down a little, it springs back; pulled further, it closes', (tester) async {
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final navigator = GlobalKey<NavigatorState>();
+    await tester.pumpWidget(MaterialApp(navigatorKey: navigator, home: const Text('grid')));
+    navigator.currentState!.push(MaterialPageRoute<void>(builder: (_) => PictureViewer(browser: browser)));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.byType(PictureViewer), findsOneWidget);
+
+    // Partway down, the bars over it fade; let go, and they're back.
+    double barOpacity() =>
+        tester.widget<Opacity>(find.ancestor(of: find.text('Info'), matching: find.byType(Opacity)).first).opacity;
+    expect(barOpacity(), 1);
+    final pull = await tester.startGesture(const Offset(180, 300));
+    for (var i = 0; i < 10; i++) {
+      await pull.moveBy(const Offset(0, 8));
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    expect(barOpacity(), inExclusiveRange(0, 1));
+    await pull.up();
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.byType(PictureViewer), findsOneWidget);
+    expect(barOpacity(), 1);
+
+    await tester.timedDragFrom(const Offset(180, 300), const Offset(0, 50), const Duration(milliseconds: 500));
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.byType(PictureViewer), findsOneWidget);
+
+    await tester.dragFrom(const Offset(180, 300), const Offset(0, 300));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.byType(PictureViewer), findsNothing);
+    expect(find.text('grid'), findsOneWidget);
+
+    await done(tester);
+  });
+
+  testWidgets('a second finger as it is pulled down pinches: it goes back up rather than closing', (tester) async {
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final navigator = GlobalKey<NavigatorState>();
+    await tester.pumpWidget(MaterialApp(navigatorKey: navigator, home: const Text('grid')));
+    navigator.currentState!.push(MaterialPageRoute<void>(builder: (_) => PictureViewer(browser: browser)));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    final swiper = find.byWidgetPredicate((w) => w.runtimeType.toString() == '_Swiper');
+    final pictureAt = tester.getRect(find.byType(PageView));
+
+    // Pulled 150 down (enough to close), then a second finger, spread apart.
+    final first = await tester.startGesture(const Offset(180, 300));
+    for (var i = 0; i < 15; i++) {
+      await first.moveBy(const Offset(0, 10));
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    expect(tester.getRect(find.byType(PageView)).top, greaterThan(pictureAt.top + 100));
+    final second = await tester.startGesture(const Offset(180, 600), pointer: 9);
+    for (var i = 0; i < 10; i++) {
+      await first.moveBy(const Offset(0, -15));
+      await second.moveBy(const Offset(0, 15));
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    await first.up();
+    await second.up();
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+
+    expect(find.byType(PictureViewer), findsOneWidget);
+    expect(tester.getRect(find.byType(PageView)), pictureAt);
+    expect(swiper, findsOneWidget);
 
     await done(tester);
   });

@@ -56,6 +56,8 @@ are only on the PC.
   Still no folders to click through.
 - **Scroll by date:** drag the scroller down the side to get anywhere in years
   of pictures quickly, with the month shown as you go.
+- **Full screen on a phone:** a picture fills the screen, as in your gallery.
+  Swipe for the next, pinch or double-tap to zoom, and pull it down to close.
 - **The formats cameras use:** JPG, PNG, GIF, WebP, BMP, HEIC, AVIF, TIFF, and,
   on Windows, RAW files from most cameras (with Windows' own codecs).
 - **Edit a copy:** crop, rotate, light and colour adjustments, and filters.

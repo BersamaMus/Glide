@@ -27,6 +27,37 @@ class Browser extends ChangeNotifier {
   /// with a [kind], [cameras] or [types] chosen, those of them.
   List<Picture> pictures = const [];
 
+  /// Where the picture with [id] is in [pictures]; null if it isn't there.
+  ///
+  /// Looked up rather than looked for: the viewer asks on every swipe, and
+  /// going through Memories' tens of thousands of pictures each time added
+  /// to the stutter. The lookup's made once for each listing.
+  int? indexOf(String id) {
+    if (!identical(_indexesOf, pictures)) {
+      // The first, should a picture be there twice, as a search would find.
+      final indexes = <String, int>{};
+      for (final (i, picture) in pictures.indexed) {
+        indexes.putIfAbsent(picture.id, () => i);
+      }
+      _indexes = indexes;
+      _indexesOf = pictures;
+    }
+    return _indexes[id];
+  }
+
+  /// As [indexOf], but without making the lookup for a new listing: gone
+  /// through instead, once. A scan lists again every second, and with the
+  /// last picture opened still selected, making a lookup of tens of thousands
+  /// of pictures each time would cost more than going through them.
+  int? _quickIndexOf(String id) {
+    if (identical(_indexesOf, pictures)) return _indexes[id];
+    final i = pictures.indexWhere((picture) => picture.id == id);
+    return i < 0 ? null : i;
+  }
+
+  Map<String, int> _indexes = const {};
+  List<Picture>? _indexesOf;
+
   /// All of [location]'s pictures.
   List<Picture> _all = const [];
 
@@ -380,6 +411,12 @@ class Browser extends ChangeNotifier {
     }
     final selection = _selected.isEmpty
         ? const <Picture>[]
+        // Just one, as when swiping through pictures in the viewer: found
+        // without going through them all, once the viewer's made its lookup.
+        : _selected.length == 1
+        ? List<Picture>.unmodifiable([
+            if (_quickIndexOf(_selected.single) case final i?) pictures[i],
+          ])
         : List<Picture>.unmodifiable([
             for (final picture in pictures)
               if (_selected.contains(picture.id)) picture,
@@ -442,7 +479,7 @@ class Browser extends ChangeNotifier {
   /// just it, or with [extend] (Shift) the range from the anchor.
   void moveFocus(int by, {bool extend = false}) {
     if (pictures.isEmpty) return;
-    final from = focused == null ? -1 : pictures.indexWhere((picture) => picture.id == focused!.id);
+    final from = focusedIndex ?? -1;
     // With nothing focused yet, the first key press lands on the first.
     focusAt(from < 0 ? 0 : from + by, extend: extend);
   }
@@ -452,10 +489,10 @@ class Browser extends ChangeNotifier {
       focusAt(last ? pictures.length - 1 : 0, extend: extend);
 
   /// Where the focused picture is in [pictures]; null if none is.
-  int? get focusedIndex {
-    final index = focused == null ? -1 : pictures.indexWhere((picture) => picture.id == focused!.id);
-    return index < 0 ? null : index;
-  }
+  int? get focusedIndex => switch (focused) {
+    final focused? => indexOf(focused.id),
+    null => null,
+  };
 
   /// Focuses the picture at [index] in [pictures], selecting just it, or
   /// with [extend] the range from the anchor.
